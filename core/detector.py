@@ -7,7 +7,8 @@ from ultralytics import YOLO
 import config
 from core.alert import can_alert, beep, draw_box
 from indoor  import loitering, falling, fighting, after_hours, people_counter
-from outdoor import wall_climbing, car_counter
+from my_outdoor.detector import OutdoorDetector
+my_out = OutdoorDetector()
 
 model = YOLO(config.MODEL_PATH)
 
@@ -202,45 +203,11 @@ def generate_outdoor():
         results = model.track(frame, persist=True,
                               classes=[0, 1, 2, 3, 5, 7], verbose=False, show=False)
 
-        cv2.line(frame, (wall_line_x, 0), (wall_line_x, h_out), (0, 0, 255), 2)
-        cv2.line(frame, (wall_line_x, car_line_y), (w_out, car_line_y), (255, 0, 0), 2)
-
-        is_climbing = False
-        has_car     = False
-
-        if results[0].boxes.id is not None:
-            boxes     = results[0].boxes.xyxy.cpu().numpy()
-            class_ids = results[0].boxes.cls.cpu().numpy().astype(int)
-            track_ids = results[0].boxes.id.cpu().numpy().astype(int)
-
-            for box, cid, tid in zip(boxes, class_ids, track_ids):
-                x1, y1, x2, y2 = map(int, box)
-                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-
-                if cid == 0:   # คน
-                    if wall_climbing.check(cx, wall_line_x):
-                        is_climbing = True
-                        if can_alert(f"climb:{tid}"):
-                            beep(1500, 400)
-                        wall_climbing.draw(frame, x1, y1, x2, y2, wall_line_x)
-                    else:
-                        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-
-                else:          # รถ
-                    has_car = True
-                    car_counter.draw(frame, x1, y1, x2, y2)
-                    if car_counter.check(cid, cx, cy, int(tid), wall_line_x, car_line_y):
-                        beep(2000, 200)
-
-        cv2.putText(frame, f"Vehicles: {car_counter.get_count()}",
-                    (w_out - 210, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
+  
+        out_data = my_out.process(frame, results, wall_line_x, car_line_y)
 
         with _lock:
-            global_data.update({
-                "car_count"     : car_counter.get_count(),
-                "has_car"       : has_car,
-                "outdoor_status": "🚨 DANGER! WALL CLIMBING" if is_climbing else "NORMAL",
-            })
+            global_data.update(out_data)
 
         _, buf = cv2.imencode(".jpg", frame)
         yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n")
